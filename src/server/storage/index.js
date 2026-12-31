@@ -1,7 +1,19 @@
 import { FileStorage } from './file-storage.js';
+import { FirestoreStorage } from './firestore-storage.js';
 import { RedisStorage } from './redis-storage.js';
 
 export function createStorage(config) {
+  if (config.storageDriver === 'firestore') {
+    if (!config.firestoreProjectId || !config.firestoreDatabaseId) {
+      throw new Error('STORAGE_DRIVER=firestore requires firestoreProjectId and firestoreDatabaseId');
+    }
+    return new FirestoreStorage({
+      projectId: config.firestoreProjectId,
+      databaseId: config.firestoreDatabaseId,
+      maxRecords: config.maxRecords
+    });
+  }
+
   const wantsRedis =
     config.storageDriver === 'redis' ||
     (config.storageDriver === 'auto' && Boolean(config.redisUrl && config.redisToken));

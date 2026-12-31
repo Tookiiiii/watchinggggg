@@ -8,7 +8,7 @@ export async function handleQuizzesApi(req, res, { config, registry, storage, by
   }
 
   const url = parseRequestUrl(req, config.host);
-  const authorized = isMonitorAuthorized(req, config, { bypassAuth });
+  const authorized = await isMonitorAuthorized(req, config, { bypassAuth });
   const includeAdminStats = authorized && url.searchParams.get('includeStats') !== '0';
 
   const quizzes = await registry.list({ forceRefresh: url.searchParams.get('refresh') === '1' });

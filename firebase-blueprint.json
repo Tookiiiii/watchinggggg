@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "QuizRecord": {
+      "title": "Quiz Record",
+      "description": "A submitted or in-progress quiz/questionnaire response record stored by the watchinggggg platform.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Record schema version (2)."
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique record document ID.",
+          "maxLength": 128
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Client session identifier used for upsert deduplication.",
+          "maxLength": 128
+        },
+        "respondentName": {
+          "type": "string",
+          "description": "Optional respondent display nickname or codename.",
+          "maxLength": 60
+        },
+        "sessionKey": {
+          "type": "string",
+          "description": "Composite lookup key quizId:sessionId.",
+          "maxLength": 240
+        },
+        "quizId": {
+          "type": "string",
+          "description": "Slug of the quiz.",
+          "maxLength": 120
+        },
+        "quizTitle": {
+          "type": "string",
+          "description": "Display title of the quiz.",
+          "maxLength": 200
+        },
+        "pagePath": {
+          "type": "string",
+          "description": "Mounted URL path of the quiz.",
+          "maxLength": 320
+        },
+        "status": {
+          "type": "string",
+          "description": "Completion state: in_progress or completed.",
+          "pattern": "^(in_progress|completed)$"
+        },
+        "collectorMode": {
+          "type": "string",
+          "description": "Collector mode used to gather answers.",
+          "maxLength": 40
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "ISO-8601 start timestamp.",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp.",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 last update timestamp.",
+          "maxLength": 64
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds for sorting and retention trimming."
+        },
+        "completedAt": {
+          "type": ["string", "null"],
+          "description": "ISO-8601 completion timestamp or null.",
+          "maxLength": 64
+        },
+        "durationMs": {
+          "type": ["number", "null"],
+          "description": "Elapsed time in milliseconds or null."
+        },
+        "ip": {
+          "type": "string",
+          "description": "Respondent client IP string.",
+          "maxLength": 120
+        },
+        "userAgent": {
+          "type": "string",
+          "description": "Respondent browser user-agent string.",
+          "maxLength": 600
+        },
+        "totalQuestions": {
+          "type": ["number", "null"],
+          "description": "Total number of questions or null."
+        },
+        "answeredCount": {
+          "type": "integer",
+          "description": "Number of answered questions."
+        },
+        "summary": {
+          "type": "object",
+          "description": "Normalized result summary (headline, title, subtitle, score, badges, metrics, text)."
+        },
+        "answers": {
+          "type": "array",
+          "description": "List of normalized answer entries."
+        },
+        "rawResult": {
+          "type": ["object", "null"],
+          "description": "Optional raw result payload."
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "sessionId",
+        "sessionKey",
+        "quizId",
+        "quizTitle",
+        "pagePath",
+        "status",
+        "collectorMode",
+        "startedAt",
+        "createdAt",
+        "updatedAt",
+        "updatedAtMs",
+        "completedAt",
+        "durationMs",
+        "ip",
+        "userAgent",
+        "totalQuestions",
+        "answeredCount",
+        "summary",
+        "answers",
+        "rawResult"
+      ]
+    }
+  },
+  "firestore": {
+    "/records/{recordId}": {
+      "schema": "QuizRecord",
+      "description": "Quiz and questionnaire submission records written via the backend Admin SDK and accessible only to the bootstrapped admin."
+    }
+  }
+}

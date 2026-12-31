@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { isAuthRequired, isMonitorAuthorized } from './auth.js';
+import { getMonitorAuthResult, isAuthRequired } from './auth.js';
 import { loadConfig } from './config.js';
 import { handleQuizzesApi } from './routes/api-quizzes.js';
 import { handleRecordsApi } from './routes/api-records.js';
@@ -82,16 +82,41 @@ export async function servePortalPage(req, res, { config, registry }) {
   }
 }
 
-export function handleAuthStatusApi(req, res, { config, bypassAuth = false }) {
+function getPublicFirebaseConfig(config) {
+  const src = config.firebaseConfig;
+  if (!src || typeof src !== 'object') return null;
+  const out = {};
+  for (const key of ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId']) {
+    if (src[key]) out[key] = src[key];
+  }
+  return out;
+}
+
+export async function handleAuthStatusApi(req, res, { config, bypassAuth = false }) {
   if (req.method !== 'GET') {
     sendJson(res, 405, { ok: false, error: 'Method Not Allowed' }, { Allow: 'GET' });
     return;
   }
   const required = !bypassAuth && isAuthRequired(config);
+  const auth = await getMonitorAuthResult(req, config, { bypassAuth });
+
+  if (config.monitorAuthMode === 'firebase') {
+    sendJson(res, 200, {
+      ok: true,
+      authMode: 'firebase',
+      authRequired: required,
+      authenticated: auth.authorized,
+      forbidden: auth.status === 403,
+      user: auth.user || null,
+      firebaseConfig: getPublicFirebaseConfig(config)
+    });
+    return;
+  }
+
   sendJson(res, 200, {
     ok: true,
     authRequired: required,
-    authenticated: isMonitorAuthorized(req, config, { bypassAuth })
+    authenticated: auth.authorized
   });
 }
 
@@ -112,7 +137,7 @@ export function createAppHandler(context) {
       return;
     }
     if (pathname === '/api/auth/status') {
-      handleAuthStatusApi(req, res, { config });
+      await handleAuthStatusApi(req, res, { config });
       return;
     }
 
@@ -172,7 +197,7 @@ export function createMonitorOnlyHandler(context) {
       return;
     }
     if (pathname === '/api/auth/status') {
-      handleAuthStatusApi(req, res, { config });
+      await handleAuthStatusApi(req, res, { config });
       return;
     }
     if (pathname.startsWith('/monitor/')) {
