@@ -12,7 +12,12 @@
     <div class="login-card">
       <div class="login-eyebrow">ADMIN CONSOLE</div>
       <h1>监控后台登录</h1>
-      <p>请输入环境变量 <code>MONITOR_PASSWORD</code> 中配置的访问密码。</p>
+      <p id="login-desc">请输入环境变量 <code>MONITOR_PASSWORD</code> 中配置的访问密码。</p>
+      <div id="firebase-login-panel" class="hidden">
+        <button id="btn-google-signin" type="button" class="btn btn-primary full">使用 Google 账号登录</button>
+        <button id="btn-switch-account" type="button" class="btn full hidden" style="margin-top:10px">退出并切换账号</button>
+        <a id="open-browser-link" class="btn full hidden" style="margin-top:10px" target="_blank" rel="noopener noreferrer">在新窗口打开以完成登录</a>
+      </div>
       <form id="login-form">
         <label class="sr-only" for="password-input">后台密码</label>
         <input id="password-input" type="password" placeholder="输入后台密码" autocomplete="current-password" required>
@@ -71,7 +76,7 @@
     <main class="workspace">
       <aside class="rail" aria-label="记录列表">
         <div class="rail-controls">
-          <input id="search-input" type="search" placeholder="搜索测试名、结果、题目、选项、IP...">
+          <input id="search-input" type="search" placeholder="搜索昵称、测试名、结果、题目、选项、IP...">
           <div class="segmented" role="tablist" aria-label="按状态筛选">
             <button type="button" class="seg-btn active" data-status="">全部</button>
             <button type="button" class="seg-btn" data-status="completed">已完成</button>
@@ -89,6 +94,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="/monitor/monitor.js"></script>
+  <script type="module" src="/monitor/monitor.js"></script>
 </body>
 </html>

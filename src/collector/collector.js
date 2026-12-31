@@ -124,6 +124,7 @@
 
   function isIgnoredElement(el) {
     if (!el || el.nodeType !== 1) return true;
+    if (el.closest('[data-watching-ignore]')) return true;
     if (CUSTOM_CONFIG.ignoreSelector && closestOptional(el, CUSTOM_CONFIG.ignoreSelector)) {
       return true;
     }
@@ -137,6 +138,8 @@
       status: 'in_progress',
       completedAt: null,
       totalQuestions: null,
+      respondentName: '',
+      nicknamePromptDismissed: false,
       answers: {},
       answerSequence: 0,
       summary: null,
@@ -220,6 +223,7 @@
     return {
       schemaVersion: 2,
       sessionId: state.sessionId,
+      respondentName: cleanText(state.respondentName || '', 60),
       quizId: QUIZ_ID,
       quizTitle: getQuizTitle(),
       pagePath: window.location ? window.location.pathname : '',
@@ -401,7 +405,11 @@
     if (flushFirst) {
       sendPayload({ force: false });
     }
+    const prevName = state.respondentName || '';
+    const prevDismissed = Boolean(state.nicknamePromptDismissed);
     state = createFreshState();
+    state.respondentName = prevName;
+    state.nicknamePromptDismissed = prevDismissed;
     lastSentHash = '';
     submitSignaledAt = 0;
     saveSessionState();
@@ -1537,8 +1545,238 @@
   }
 
   // Observe DOM changes to automatically detect result screen rendering.
+  // ---- Optional Pre-Quiz Nickname Prompt (Shadow DOM isolated) ----
+
+  function mountNicknamePrompt() {
+    if (CUSTOM_CONFIG.nicknamePrompt === false) return;
+    if (state.respondentName || state.nicknamePromptDismissed) return;
+    if (!document.body || document.getElementById('__watching_nick_host__')) return;
+    if (typeof Element.prototype.attachShadow !== 'function') return;
+
+    const requireNickname = CUSTOM_CONFIG.requireNickname === true;
+    const titleText = cleanText(CUSTOM_CONFIG.nicknamePromptTitle || '开始测试前', 80);
+    const descText = cleanText(
+      CUSTOM_CONFIG.nicknamePromptDesc || '输入一个昵称或代号（将随本次测试结果一同记录）',
+      200
+    );
+    const placeholderText = cleanText(
+      CUSTOM_CONFIG.nicknamePromptPlaceholder || '输入你的昵称或代号（如：小明）',
+      80
+    );
+
+    const host = document.createElement('div');
+    host.id = '__watching_nick_host__';
+    host.setAttribute('data-watching-ignore', '1');
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      :host {
+        all: initial;
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        font-family: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+      }
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+      }
+      .card {
+        width: 100%;
+        max-width: 380px;
+        background: #ffffff;
+        color: #18181b;
+        border: 1px solid #e4e4e7;
+        border-radius: 16px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+        padding: 26px 24px 22px;
+        box-sizing: border-box;
+      }
+      .title {
+        margin: 0 0 6px;
+        font-size: 19px;
+        font-weight: 700;
+        line-height: 1.35;
+        color: #18181b;
+      }
+      .desc {
+        margin: 0 0 16px;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #52525b;
+      }
+      .input {
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid #d4d4d8;
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 14px;
+        line-height: 1.4;
+        color: #18181b;
+        background: #fafafa;
+        outline: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+      }
+      .input:focus {
+        background: #ffffff;
+        border-color: #0f766e;
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+      }
+      .error {
+        margin: 8px 0 0;
+        min-height: 18px;
+        font-size: 12.5px;
+        color: #be123c;
+      }
+      .actions {
+        margin-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .btn {
+        width: 100%;
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        font-family: inherit;
+      }
+      .btn-primary {
+        background: #0f766e;
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        background: #115e59;
+      }
+      .btn-ghost {
+        background: transparent;
+        color: #52525b;
+        border-color: #e4e4e7;
+        font-weight: 500;
+      }
+      .btn-ghost:hover {
+        background: #f4f4f5;
+        color: #18181b;
+      }
+    `;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const title = document.createElement('h2');
+    title.className = 'title';
+    title.textContent = titleText;
+
+    const desc = document.createElement('p');
+    desc.className = 'desc';
+    desc.textContent = descText;
+
+    const input = document.createElement('input');
+    input.className = 'input';
+    input.type = 'text';
+    input.maxLength = 40;
+    input.placeholder = placeholderText;
+    input.setAttribute('autocomplete', 'nickname');
+
+    const errorEl = document.createElement('p');
+    errorEl.className = 'error';
+    errorEl.setAttribute('role', 'alert');
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'btn btn-primary';
+    submitBtn.textContent = '进入测试';
+
+    const closeModal = () => {
+      host.remove();
+    };
+
+    const confirmName = () => {
+      const name = cleanText(input.value, 60);
+      if (requireNickname && !name) {
+        errorEl.textContent = '请先输入昵称或代号后再开始测试。';
+        input.focus();
+        return;
+      }
+      state.respondentName = name;
+      state.nicknamePromptDismissed = true;
+      saveSessionState();
+      if (Object.keys(state.answers).length > 0) {
+        scheduleSync(400);
+      }
+      closeModal();
+    };
+
+    submitBtn.addEventListener('click', confirmName);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        confirmName();
+      }
+    });
+    input.addEventListener('input', () => {
+      if (errorEl.textContent) errorEl.textContent = '';
+    });
+
+    actions.appendChild(submitBtn);
+
+    if (!requireNickname) {
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'btn btn-ghost';
+      skipBtn.textContent = '跳过，匿名开始';
+      skipBtn.addEventListener('click', () => {
+        state.nicknamePromptDismissed = true;
+        saveSessionState();
+        closeModal();
+      });
+      actions.appendChild(skipBtn);
+    }
+
+    card.appendChild(title);
+    card.appendChild(desc);
+    card.appendChild(input);
+    card.appendChild(errorEl);
+    card.appendChild(actions);
+    backdrop.appendChild(card);
+    shadow.appendChild(style);
+    shadow.appendChild(backdrop);
+
+    document.body.appendChild(host);
+    setTimeout(() => {
+      try {
+        input.focus();
+      } catch {
+        // ignore focus failures
+      }
+    }, 50);
+  }
+
   function startDomObserver() {
     if (!document.body || typeof MutationObserver === 'undefined') return;
+    mountNicknamePrompt();
+
     const observer = new MutationObserver(() => {
       if (Object.keys(state.answers).length > 0) {
         scheduleResultCheck(300);
@@ -1591,6 +1829,14 @@
     quizId: QUIZ_ID,
     getState() {
       return buildPayload();
+    },
+    setRespondentName(name) {
+      state.respondentName = cleanText(name || '', 60);
+      state.nicknamePromptDismissed = true;
+      saveSessionState();
+      if (Object.keys(state.answers).length > 0) {
+        scheduleSync(400);
+      }
     },
     flush() {
       sendPayload({ force: true });

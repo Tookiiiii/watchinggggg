@@ -28,7 +28,13 @@
   };
 
   let password = sessionStorage.getItem('watching_monitor_password') || '';
+  let idToken = '';
+  let authMode = 'password';
   let authRequired = false;
+  let firebaseAuth = null;
+  let firebaseSignOut = null;
+  let firebaseSignInPopup = null;
+  let firebaseGoogleProviderCtor = null;
   let quizzes = [];
   let records = [];
   let activeQuizId = '';
@@ -46,20 +52,71 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
   }
 
+  async function getActiveBearerToken() {
+    if (authMode === 'firebase') {
+      if (firebaseAuth?.currentUser) {
+        try {
+          idToken = await firebaseAuth.currentUser.getIdToken();
+        } catch {
+          return idToken;
+        }
+      }
+      return idToken;
+    }
+    return password;
+  }
+
   async function apiFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
-    if (password) {
-      headers.Authorization = `Bearer ${password}`;
+    const token = await getActiveBearerToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
     return fetch(url, { ...options, headers, cache: 'no-store' });
   }
 
-  function showLogin(errorMessage = '') {
+  function formatStorageLabel(info) {
+    if (!info) return '未知';
+    if (info.type === 'firestore') return 'Cloud Firestore';
+    if (info.type === 'redis') return 'Upstash Redis';
+    return '本地 JSONL';
+  }
+
+  function configureOpenInBrowserLink(show) {
+    const link = $('open-browser-link');
+    if (!link) return;
+    if (show) {
+      const targetUrl = new URL(window.location.href);
+      if (targetUrl.hostname === '127.0.0.1') {
+        targetUrl.hostname = 'localhost';
+      }
+      link.href = targetUrl.toString();
+      link.classList.remove('hidden');
+    } else {
+      link.classList.add('hidden');
+    }
+  }
+
+  function showLogin(errorMessage = '', options = {}) {
     stopPolling();
     $('app-view').classList.add('hidden');
     $('login-view').classList.remove('hidden');
     $('login-error').textContent = errorMessage;
-    $('password-input').focus();
+
+    const isFirebase = authMode === 'firebase';
+    $('login-form').classList.toggle('hidden', isFirebase);
+    $('firebase-login-panel').classList.toggle('hidden', !isFirebase);
+    $('btn-switch-account').classList.toggle('hidden', !(isFirebase && options.showSwitchAccount));
+    $('btn-google-signin').classList.toggle('hidden', Boolean(isFirebase && options.showSwitchAccount));
+
+    if (isFirebase) {
+      $('login-desc').textContent = '请使用管理员 Google 账号登录监控后台。';
+      configureOpenInBrowserLink(Boolean(options.showOpenBrowser) || window.self !== window.top);
+    } else {
+      $('login-desc').innerHTML = '请输入环境变量 <code>MONITOR_PASSWORD</code> 中配置的访问密码。';
+      configureOpenInBrowserLink(false);
+      $('password-input').focus();
+    }
   }
 
   function showApp() {
@@ -83,11 +140,59 @@
     }
   }
 
+  async function initFirebaseAuth(firebaseConfig) {
+    if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.authDomain) {
+      showLogin('服务器未配置有效的 Firebase 登录参数。');
+      return;
+    }
+
+    const [
+      { initializeApp },
+      { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+    ] = await Promise.all([
+      import('https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js')
+    ]);
+
+    const app = initializeApp(firebaseConfig);
+    firebaseAuth = getAuth(app);
+    firebaseSignOut = signOut;
+    firebaseSignInPopup = signInWithPopup;
+    firebaseGoogleProviderCtor = GoogleAuthProvider;
+
+    onAuthStateChanged(firebaseAuth, async user => {
+      if (!user) {
+        idToken = '';
+        showLogin('');
+        return;
+      }
+
+      try {
+        idToken = await user.getIdToken();
+        const ok = await loadAll({ fromLogin: true });
+        if (ok) showApp();
+      } catch {
+        showLogin('登录校验失败，请重试。', { showSwitchAccount: true });
+      }
+    });
+  }
+
   async function checkAuthAndBoot() {
     try {
-      const res = await apiFetch('/api/auth/status');
+      const res = await fetch('/api/auth/status', {
+        headers: password ? { Authorization: `Bearer ${password}` } : {},
+        cache: 'no-store'
+      });
       const data = await res.json();
+      authMode = data.authMode === 'firebase' ? 'firebase' : 'password';
       authRequired = Boolean(data.authRequired);
+
+      if (authMode === 'firebase') {
+        showLogin('');
+        await initFirebaseAuth(data.firebaseConfig);
+        return;
+      }
+
       if (authRequired && !data.authenticated) {
         showLogin('');
         return;
@@ -105,10 +210,20 @@
       apiFetch('/api/records')
     ]);
 
+    if (recRes.status === 403 || quizRes.status === 403) {
+      showLogin('当前登录账号无管理员权限，请退出后使用管理员 Google 账号登录。', { showSwitchAccount: true });
+      return false;
+    }
+
     if (recRes.status === 401 || quizRes.status === 401) {
-      password = '';
-      sessionStorage.removeItem('watching_monitor_password');
-      showLogin(options.fromLogin ? '密码错误，请重新输入。' : '登录已失效，请重新输入密码。');
+      if (authMode === 'firebase') {
+        idToken = '';
+        showLogin(options.fromLogin ? '登录校验未通过，请重新使用 Google 账号登录。' : '登录已失效，请重新登录。');
+      } else {
+        password = '';
+        sessionStorage.removeItem('watching_monitor_password');
+        showLogin(options.fromLogin ? '密码错误，请重新输入。' : '登录已失效，请重新输入密码。');
+      }
       return false;
     }
 
@@ -118,7 +233,7 @@
     storageInfo = recData.storage || null;
 
     if (storageInfo) {
-      $('storage-badge').textContent = `存储：${storageInfo.type === 'redis' ? 'Upstash Redis' : '本地 JSONL'} (${storageInfo.location})`;
+      $('storage-badge').textContent = `存储：${formatStorageLabel(storageInfo)} (${storageInfo.location})`;
     }
 
     render();
@@ -219,6 +334,9 @@
         ? `${record.answeredCount || 0}/${record.totalQuestions} 题`
         : `${record.answeredCount || 0} 题`;
       const statusLabel = record.status === 'completed' ? '已完成' : '作答中';
+      const respondentHtml = record.respondentName
+        ? `<span class="respondent-badge" title="${esc(record.respondentName)}">${esc(record.respondentName)}</span>`
+        : '';
       return `
         <button type="button" class="record-item ${record.id === selectedId ? 'active' : ''}" data-record-id="${esc(record.id)}">
           <div class="record-item-head">
@@ -227,6 +345,7 @@
           </div>
           <div class="record-headline">${esc(getRecordHeadline(record))}</div>
           <div class="record-meta">
+            ${respondentHtml}
             <span>${esc(fmtTime(record.updatedAt || record.createdAt))}</span>
             <span>· ${esc(progressText)}</span>
             ${record.ip ? `<span>· ${esc(record.ip)}</span>` : ''}
@@ -320,6 +439,7 @@
           <div class="detail-tags">
             <span class="record-quiz-tag">${esc(record.quizTitle || record.quizId)}</span>
             <span class="status-pill ${esc(record.status)}">${statusLabel}</span>
+            ${record.respondentName ? `<span class="respondent-badge">答题人：${esc(record.respondentName)}</span>` : ''}
             <span class="tag-badge">采集模式：${esc(record.collectorMode || 'auto')}</span>
             ${summary.score ? `<span class="tag-badge">分数：${esc(summary.score)}</span>` : ''}
           </div>
@@ -333,6 +453,7 @@
       </div>
 
       <div class="meta-bar">
+        <span><strong>答题人：</strong>${esc(record.respondentName || '匿名')}</span>
         <span><strong>答题进度：</strong>${esc(progressText)}</span>
         <span><strong>用时：</strong>${esc(fmtDuration(record.durationMs))}</span>
         <span><strong>更新时间：</strong>${esc(fmtTime(record.updatedAt || record.createdAt))}</span>
@@ -410,13 +531,14 @@
   function exportCsv(list) {
     const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [
-      ['recordId', 'quizId', 'quizTitle', 'status', 'updatedAt', 'ip', 'resultHeadline', 'resultTitle', 'score', 'questionOrder', 'question', 'answer', 'rawValues', 'inputType']
+      ['recordId', 'respondentName', 'quizId', 'quizTitle', 'status', 'updatedAt', 'ip', 'resultHeadline', 'resultTitle', 'score', 'questionOrder', 'question', 'answer', 'rawValues', 'inputType']
     ];
     for (const r of list) {
       const answers = Array.isArray(r.answers) && r.answers.length ? r.answers : [null];
       for (const ans of answers) {
         rows.push([
           r.id,
+          r.respondentName || '',
           r.quizId,
           r.quizTitle,
           r.status,
@@ -445,6 +567,49 @@
     sessionStorage.setItem('watching_monitor_password', password);
     const ok = await loadAll({ fromLogin: true });
     if (ok) showApp();
+  });
+
+  $('btn-google-signin').addEventListener('click', async () => {
+    if (window.location.hostname === '127.0.0.1') {
+      const standaloneUrl = new URL(window.location.href);
+      standaloneUrl.hostname = 'localhost';
+      window.location.replace(standaloneUrl.toString());
+      return;
+    }
+
+    if (!firebaseAuth || !firebaseSignInPopup || !firebaseGoogleProviderCtor) {
+      showLogin('登录组件仍在初始化，请稍后重试。');
+      return;
+    }
+
+    $('login-error').textContent = '';
+    try {
+      const provider = new firebaseGoogleProviderCtor();
+      await firebaseSignInPopup(firebaseAuth, provider);
+    } catch (error) {
+      const code = error?.code || '';
+      const popupBlocked = [
+        'auth/popup-blocked',
+        'auth/popup-closed-by-user',
+        'auth/cancelled-popup-request',
+        'auth/unauthorized-domain'
+      ].includes(code);
+      if (popupBlocked) {
+        showLogin('浏览器阻止了登录弹窗或当前窗口受限，请点击下方按钮在新窗口打开登录。', {
+          showOpenBrowser: true
+        });
+      } else {
+        showLogin(`登录失败：${error?.message || '请稍后重试'}`);
+      }
+    }
+  });
+
+  $('btn-switch-account').addEventListener('click', async () => {
+    idToken = '';
+    if (firebaseAuth && firebaseSignOut) {
+      await firebaseSignOut(firebaseAuth).catch(() => {});
+    }
+    showLogin('');
   });
 
   $('quiz-strip').addEventListener('click', event => {
@@ -503,7 +668,15 @@
     exportCsv(getFilteredRecords());
   });
 
-  $('btn-logout').addEventListener('click', () => {
+  $('btn-logout').addEventListener('click', async () => {
+    if (authMode === 'firebase') {
+      idToken = '';
+      if (firebaseAuth && firebaseSignOut) {
+        await firebaseSignOut(firebaseAuth).catch(() => {});
+      }
+      showLogin('');
+      return;
+    }
     password = '';
     sessionStorage.removeItem('watching_monitor_password');
     $('password-input').value = '';

@@ -150,6 +150,7 @@ function normalizeLegacyAstiPayload(body, meta) {
     schemaVersion: 2,
     id: meta.id || crypto.randomUUID(),
     sessionId: meta.sessionId || meta.id || crypto.randomUUID(),
+    respondentName: scrubText(body?.respondentName || '', 60),
     quizId: scrubText(body.quizId || 'asti', 100) || 'asti',
     quizTitle: scrubText(body.quizTitle || 'ASTI · 涩涩人格测试', 160),
     pagePath: scrubText(body.pagePath || '/q/asti/', 300),
@@ -208,7 +209,9 @@ export function normalizeIncomingRecord(body, req) {
   const completedAt = status === 'completed' ? toIsoOrFallback(safeBody.completedAt, now) : null;
 
   let durationMs = toSafeNumber(safeBody.durationMs);
-  if (durationMs === null && startedAt) {
+  if (durationMs !== null) {
+    durationMs = Math.max(0, Math.min(durationMs, 24 * 60 * 60 * 1000));
+  } else if (startedAt) {
     const endMs = Date.parse(completedAt || now);
     const startMs = Date.parse(startedAt);
     if (Number.isFinite(endMs) && Number.isFinite(startMs) && endMs >= startMs) {
@@ -216,8 +219,11 @@ export function normalizeIncomingRecord(body, req) {
     }
   }
 
-  const totalQuestions = toSafeNumber(safeBody.totalQuestions);
-  const answeredCount = answers.length || Math.max(0, toSafeNumber(safeBody.answeredCount) || 0);
+  const rawTotalQuestions = toSafeNumber(safeBody.totalQuestions);
+  const totalQuestions = rawTotalQuestions !== null && rawTotalQuestions >= 1
+    ? Math.min(Math.round(rawTotalQuestions), 5000)
+    : null;
+  const answeredCount = answers.length || Math.min(5000, Math.max(0, Math.round(toSafeNumber(safeBody.answeredCount) || 0)));
 
   const badges = Array.isArray(rawSummary.badges)
     ? Array.from(new Set(rawSummary.badges.map(b => scrubText(b, 80)).filter(Boolean))).slice(0, 30)
@@ -227,6 +233,7 @@ export function normalizeIncomingRecord(body, req) {
     schemaVersion: 2,
     id: crypto.randomUUID(),
     sessionId: scrubText(safeBody.sessionId || crypto.randomUUID(), 120),
+    respondentName: scrubText(safeBody.respondentName || '', 60),
     quizId: scrubText(safeBody.quizId || 'unknown', 100) || 'unknown',
     quizTitle: scrubText(safeBody.quizTitle || safeBody.quizId || '未命名测试', 160),
     pagePath: scrubText(safeBody.pagePath || '', 300),
@@ -239,7 +246,7 @@ export function normalizeIncomingRecord(body, req) {
     durationMs,
     ip,
     userAgent,
-    totalQuestions: totalQuestions && totalQuestions > 0 ? totalQuestions : null,
+    totalQuestions,
     answeredCount,
     summary: {
       headline: scrubText(rawSummary.headline, 120),
@@ -251,14 +258,19 @@ export function normalizeIncomingRecord(body, req) {
       text: scrubText(rawSummary.text, 6000)
     },
     answers,
-    rawResult: safeBody.rawResult && typeof safeBody.rawResult === 'object' ? safeBody.rawResult : null
+    rawResult: safeBody.rawResult && typeof safeBody.rawResult === 'object' && !Array.isArray(safeBody.rawResult)
+      ? safeBody.rawResult
+      : null
   };
 }
 
 export function upgradeStoredRecord(record) {
   if (!record || typeof record !== 'object') return null;
   if (record.schemaVersion === 2) {
-    return record;
+    return {
+      ...record,
+      respondentName: scrubText(record.respondentName || '', 60)
+    };
   }
   return normalizeLegacyAstiPayload(record, {
     id: record.id || crypto.randomUUID(),
@@ -302,12 +314,15 @@ export function mergeRecordUpdate(existing, incoming) {
   for (const ans of incoming.answers || []) {
     answerMap.set(ans.key, ans);
   }
-  const mergedAnswers = Array.from(answerMap.values()).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const mergedAnswers = Array.from(answerMap.values())
+    .sort((a, b) => (a.order || 0) - (b.order || 0))
+    .slice(0, 500);
 
   return {
     ...existing,
     ...incoming,
     id: existing.id,
+    respondentName: incoming.respondentName || existing.respondentName || '',
     createdAt: existing.createdAt || incoming.createdAt,
     startedAt: existing.startedAt || incoming.startedAt,
     updatedAt: incoming.updatedAt || new Date().toISOString(),

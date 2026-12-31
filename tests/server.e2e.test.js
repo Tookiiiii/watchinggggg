@@ -98,6 +98,7 @@ test('HTTP server mounts quizzes, injects collector, enforces auth, and serves S
       body: JSON.stringify({
         schemaVersion: 2,
         sessionId: 'e2e-session',
+        respondentName: '测试小明',
         quizId: 'form-survey',
         quizTitle: '生活方式综合问卷',
         status: 'completed',
@@ -113,6 +114,7 @@ test('HTTP server mounts quizzes, injects collector, enforces auth, and serves S
     assert.equal(authedGet.status, 200);
     const data = await authedGet.json();
     assert.equal(data.records.length, 1);
+    assert.equal(data.records[0].respondentName, '测试小明');
     assert.equal(data.records[0].summary.headline, '活力平衡型');
   } finally {
     await new Promise(done => appServer.close(done));

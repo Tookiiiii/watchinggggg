@@ -1,4 +1,4 @@
-import { isMonitorAuthorized } from '../auth.js';
+import { getMonitorAuthResult } from '../auth.js';
 import { normalizeIncomingRecord } from '../services/record-normalizer.js';
 import { parseJsonBody, parseRequestUrl, sendJson } from '../utils/http.js';
 
@@ -26,8 +26,9 @@ export async function handleRecordsApi(req, res, { config, storage, bypassAuth =
     return;
   }
 
-  if (!isMonitorAuthorized(req, config, { bypassAuth })) {
-    sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+  const auth = await getMonitorAuthResult(req, config, { bypassAuth });
+  if (!auth.authorized) {
+    sendJson(res, auth.status || 401, { ok: false, error: auth.error || 'Unauthorized' });
     return;
   }
 

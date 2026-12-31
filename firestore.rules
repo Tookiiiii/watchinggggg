@@ -1,0 +1,171 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection records (ID: recordId matching data.id UUID/string) -> fields:
+//   schemaVersion: int (required, == 2)
+//   id: string (required, immutable, size <= 128, == recordId)
+//   sessionId: string (required, immutable, size <= 128)
+//   sessionKey: string (required, immutable, size <= 240)
+//   respondentName: string (optional, size <= 60)
+//   quizId: string (required, immutable, size <= 120)
+//   quizTitle: string (required, size <= 200)
+//   pagePath: string (required, size <= 320)
+//   status: string (required, in ['in_progress', 'completed'])
+//   collectorMode: string (required, size <= 40)
+//   startedAt: string (required, immutable, size <= 64)
+//   createdAt: string (required, immutable, size <= 64)
+//   updatedAt: string (required, size <= 64)
+//   updatedAtMs: int (required, >= 0)
+//   completedAt: string | null (required, if string size <= 64)
+//   durationMs: number | null (required, if number >= 0 && <= 86400000)
+//   ip: string (required, size <= 120)
+//   userAgent: string (required, size <= 600)
+//   totalQuestions: number | null (required, if number >= 0 && <= 5000)
+//   answeredCount: int (required, >= 0 && <= 5000)
+//   summary: map (required, size <= 10, validated nested bounds)
+//   answers: list (required, size <= 500)
+//   rawResult: map | null (required, if map size <= 50)
+//
+// Access Matrix:
+// Collection records ->
+//   get/list: admin only (verified email == rmamuth6@gmail.com)
+//   create: admin only (with valid schema; public quiz submissions go through server Admin SDK)
+//   update: admin only (with valid schema and immutable id, createdAt, startedAt, quizId, sessionId, sessionKey)
+//   delete: admin only
+// All other paths -> denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'rmamuth6@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptionalNumberRange(val, minVal, maxVal) {
+      return val == null || (val is number && val >= minVal && val <= maxVal);
+    }
+
+    function isValidSummary(summary) {
+      return summary is map
+        && summary.size() <= 10
+        && summary.keys().hasOnly(['headline', 'title', 'subtitle', 'score', 'badges', 'metrics', 'text'])
+        && (!('headline' in summary) || (summary.headline is string && summary.headline.size() <= 200))
+        && (!('title' in summary) || (summary.title is string && summary.title.size() <= 300))
+        && (!('subtitle' in summary) || (summary.subtitle is string && summary.subtitle.size() <= 400))
+        && (!('score' in summary) || isOptionalString(summary.score, 80))
+        && (!('badges' in summary) || (summary.badges is list && summary.badges.size() <= 50))
+        && (!('metrics' in summary) || (summary.metrics is list && summary.metrics.size() <= 100))
+        && (!('text' in summary) || (summary.text is string && summary.text.size() <= 8000));
+    }
+
+    function isValidRecord(data) {
+      return hasRequiredFields([
+          'schemaVersion',
+          'id',
+          'sessionId',
+          'sessionKey',
+          'quizId',
+          'quizTitle',
+          'pagePath',
+          'status',
+          'collectorMode',
+          'startedAt',
+          'createdAt',
+          'updatedAt',
+          'updatedAtMs',
+          'completedAt',
+          'durationMs',
+          'ip',
+          'userAgent',
+          'totalQuestions',
+          'answeredCount',
+          'summary',
+          'answers',
+          'rawResult'
+        ])
+        && hasOnlyAllowedFields([
+          'schemaVersion',
+          'id',
+          'sessionId',
+          'sessionKey',
+          'respondentName',
+          'quizId',
+          'quizTitle',
+          'pagePath',
+          'status',
+          'collectorMode',
+          'startedAt',
+          'createdAt',
+          'updatedAt',
+          'updatedAtMs',
+          'completedAt',
+          'durationMs',
+          'ip',
+          'userAgent',
+          'totalQuestions',
+          'answeredCount',
+          'summary',
+          'answers',
+          'rawResult'
+        ])
+        && data.schemaVersion is int && data.schemaVersion == 2
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.sessionId is string && data.sessionId.size() <= 128
+        && data.sessionKey is string && data.sessionKey.size() <= 240
+        && (!('respondentName' in data) || (data.respondentName is string && data.respondentName.size() <= 60))
+        && data.quizId is string && data.quizId.size() > 0 && data.quizId.size() <= 120
+        && data.quizTitle is string && data.quizTitle.size() <= 200
+        && data.pagePath is string && data.pagePath.size() <= 320
+        && data.status is string && data.status in ['in_progress', 'completed']
+        && data.collectorMode is string && data.collectorMode.size() <= 40
+        && data.startedAt is string && data.startedAt.size() <= 64
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && data.updatedAtMs is int && data.updatedAtMs >= 0
+        && isOptionalString(data.completedAt, 64)
+        && isOptionalNumberRange(data.durationMs, 0, 86400000)
+        && data.ip is string && data.ip.size() <= 120
+        && data.userAgent is string && data.userAgent.size() <= 600
+        && isOptionalNumberRange(data.totalQuestions, 0, 5000)
+        && data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 5000
+        && isValidSummary(data.summary)
+        && data.answers is list && data.answers.size() <= 500
+        && (data.rawResult == null || (data.rawResult is map && data.rawResult.size() <= 50));
+    }
+
+    match /records/{recordId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isAdmin()
+        && isValidRecord(request.resource.data)
+        && request.resource.data.id == recordId;
+      allow update: if isAdmin()
+        && isValidRecord(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdAt', 'startedAt', 'quizId', 'sessionId', 'sessionKey']);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
